@@ -11,11 +11,14 @@ const helper = require('./test_helper')
 const api = supertest(app)
 
 describe('when there is initially one user in db', () => {
+  let token
+
   beforeEach(async () => {
     await User.deleteMany({})
     // asegura que el índice único de username exista antes de probar duplicados
     await User.init()
     await helper.createUser('root', 'Superuser', 'sekret')
+    token = await helper.loginAndGetToken(api, 'root', 'sekret')
   })
 
   test('creation succeeds with a fresh username', async () => {
@@ -58,6 +61,7 @@ describe('when there is initially one user in db', () => {
   test('users are listed with their blogs', async () => {
     await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send({ title: 'React patterns', author: 'Michael Chan', url: 'https://reactpatterns.com/', likes: 7 })
       .expect(201)
 

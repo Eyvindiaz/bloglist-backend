@@ -12,6 +12,7 @@ const helper = require('./test_helper')
 const api = supertest(app)
 
 let rootUser
+let token
 
 beforeEach(async () => {
   await Blog.deleteMany({})
@@ -19,6 +20,7 @@ beforeEach(async () => {
 
   await User.deleteMany({})
   rootUser = await helper.createUser('root', 'Superuser', 'sekret')
+  token = await helper.loginAndGetToken(api, 'root', 'sekret')
 })
 
 describe('when there are some blogs saved', () => {
@@ -48,6 +50,7 @@ describe('when there are some blogs saved', () => {
   test('blogs show the username and name of their creator', async () => {
     await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send({ title: 'Type wars', author: 'Robert C. Martin', url: 'http://blog.cleancoder.com/uncle-bob/2016/05/01/TypeWars.html' })
       .expect(201)
 
@@ -69,6 +72,7 @@ describe('addition of a new blog', () => {
 
     const response = await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(newBlog)
       .expect(201)
       .expect('Content-Type', /application\/json/)
@@ -98,6 +102,7 @@ describe('addition of a new blog', () => {
 
     const response = await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(newBlog)
       .expect(201)
 
@@ -117,6 +122,7 @@ describe('addition of a new blog', () => {
 
     await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(newBlog)
       .expect(400)
 
@@ -133,8 +139,42 @@ describe('addition of a new blog', () => {
 
     await api
       .post('/api/blogs')
+      .set('Authorization', `Bearer ${token}`)
       .send(newBlog)
       .expect(400)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+})
+
+describe('addition of a new blog without valid authentication', () => {
+  const newBlog = {
+    title: 'Type wars',
+    author: 'Robert C. Martin',
+    url: 'http://blog.cleancoder.com/uncle-bob/2016/05/01/TypeWars.html',
+  }
+
+  test('fails with status 401 if the token is missing', async () => {
+    const response = await api
+      .post('/api/blogs')
+      .send(newBlog)
+      .expect(401)
+
+    assert.strictEqual(response.body.error, 'token missing')
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('fails with status 401 if the token is invalid', async () => {
+    const response = await api
+      .post('/api/blogs')
+      .set('Authorization', 'Bearer not.a.valid.token')
+      .send(newBlog)
+      .expect(401)
+
+    assert.strictEqual(response.body.error, 'token invalid')
 
     const blogsAtEnd = await helper.blogsInDb()
     assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)

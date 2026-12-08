@@ -48,4 +48,20 @@ const createUser = async (username, name, password) => {
   return user.save()
 }
 
-module.exports = { initialBlogs, nonExistingId, blogsInDb, usersInDb, createUser }
+const loginAndGetToken = async (api, username, password) => {
+  const response = await api
+    .post('/api/login')
+    .send({ username, password })
+    .expect(200)
+
+  return response.body.token
+}
+
+module.exports = {
+  initialBlogs,
+  nonExistingId,
+  blogsInDb,
+  usersInDb,
+  createUser,
+  loginAndGetToken,
+}
