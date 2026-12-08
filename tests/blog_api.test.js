@@ -1,25 +1,24 @@
 const { test, describe, after, beforeEach } = require('node:test')
 const assert = require('node:assert')
-const config = require('../utils/config')
-
-// Seguro: estas pruebas borran la colección, así que se detienen antes de
-// conectarse si la base no es bloglisttest
-const dbName = config.MONGODB_URI && new URL(config.MONGODB_URI).pathname.slice(1)
-if (dbName !== 'bloglisttest') {
-  throw new Error(`las pruebas solo pueden usar la base bloglisttest, no ${dbName}`)
-}
+require('./db_guard')
 
 const mongoose = require('mongoose')
 const supertest = require('supertest')
 const app = require('../app')
 const Blog = require('../models/blog')
+const User = require('../models/user')
 const helper = require('./test_helper')
 
 const api = supertest(app)
 
+let rootUser
+
 beforeEach(async () => {
   await Blog.deleteMany({})
   await Blog.insertMany(helper.initialBlogs)
+
+  await User.deleteMany({})
+  rootUser = await helper.createUser('root', 'Superuser', 'sekret')
 })
 
 describe('when there are some blogs saved', () => {
@@ -45,6 +44,18 @@ describe('when there are some blogs saved', () => {
       assert.strictEqual(blog.__v, undefined)
     }
   })
+
+  test('blogs show the username and name of their creator', async () => {
+    await api
+      .post('/api/blogs')
+      .send({ title: 'Type wars', author: 'Robert C. Martin', url: 'http://blog.cleancoder.com/uncle-bob/2016/05/01/TypeWars.html' })
+      .expect(201)
+
+    const response = await api.get('/api/blogs')
+    const blog = response.body.find(b => b.title === 'Type wars')
+
+    assert.deepStrictEqual(blog.user, { username: 'root', name: 'Superuser', id: rootUser.id })
+  })
 })
 
 describe('addition of a new blog', () => {
@@ -65,9 +76,14 @@ describe('addition of a new blog', () => {
     const blogsAtEnd = await helper.blogsInDb()
     assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length + 1)
 
-    const { id, ...savedFields } = response.body
+    const { id, user, ...savedFields } = response.body
     assert.ok(id)
     assert.deepStrictEqual(savedFields, newBlog)
+    assert.strictEqual(user, rootUser.id)
+
+    const usersAtEnd = await helper.usersInDb()
+    const creator = usersAtEnd.find(u => u.id === rootUser.id)
+    assert.ok(creator.blogs.map(b => b.toString()).includes(id))
 
     const titles = blogsAtEnd.map(blog => blog.title)
     assert.ok(titles.includes('First class tests'))
