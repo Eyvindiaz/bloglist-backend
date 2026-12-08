@@ -16,15 +16,21 @@ let token
 
 beforeEach(async () => {
   await Blog.deleteMany({})
-  await Blog.insertMany(helper.initialBlogs)
-
   await User.deleteMany({})
+
+  // Los blogs iniciales pertenecen al usuario root
   rootUser = await helper.createUser('root', 'Superuser', 'sekret')
+  const blogs = await Blog.insertMany(
+    helper.initialBlogs.map(blog => ({ ...blog, user: rootUser._id }))
+  )
+  rootUser.blogs = blogs.map(blog => blog._id)
+  await rootUser.save()
+
   token = await helper.loginAndGetToken(api, 'root', 'sekret')
 })
 
 describe('when there are some blogs saved', () => {
-  test('blogs are returned as json', async () => {
+  test('blogs are returned as json without a token', async () => {
     await api
       .get('/api/blogs')
       .expect(200)
@@ -182,12 +188,13 @@ describe('addition of a new blog without valid authentication', () => {
 })
 
 describe('deletion of a blog', () => {
-  test('succeeds with status 204 if id is valid', async () => {
+  test('succeeds with status 204 if the creator deletes it', async () => {
     const blogsAtStart = await helper.blogsInDb()
     const blogToDelete = blogsAtStart[0]
 
     await api
       .delete(`/api/blogs/${blogToDelete.id}`)
+      .set('Authorization', `Bearer ${token}`)
       .expect(204)
 
     const blogsAtEnd = await helper.blogsInDb()
@@ -195,6 +202,10 @@ describe('deletion of a blog', () => {
 
     const ids = blogsAtEnd.map(blog => blog.id)
     assert.ok(!ids.includes(blogToDelete.id))
+
+    const usersAtEnd = await helper.usersInDb()
+    const creator = usersAtEnd.find(u => u.id === rootUser.id)
+    assert.ok(!creator.blogs.map(b => b.toString()).includes(blogToDelete.id))
   })
 
   test('returns 204 if the blog does not exist', async () => {
@@ -202,6 +213,7 @@ describe('deletion of a blog', () => {
 
     await api
       .delete(`/api/blogs/${validNonexistingId}`)
+      .set('Authorization', `Bearer ${token}`)
       .expect(204)
 
     const blogsAtEnd = await helper.blogsInDb()
@@ -211,7 +223,52 @@ describe('deletion of a blog', () => {
   test('fails with status 400 if id is malformatted', async () => {
     await api
       .delete('/api/blogs/abc123')
+      .set('Authorization', `Bearer ${token}`)
       .expect(400)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('fails with status 401 if the token is missing', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+
+    const response = await api
+      .delete(`/api/blogs/${blogsAtStart[0].id}`)
+      .expect(401)
+
+    assert.strictEqual(response.body.error, 'token missing')
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('fails with status 401 if the user of the token no longer exists', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+    await User.deleteMany({})
+
+    const response = await api
+      .delete(`/api/blogs/${blogsAtStart[0].id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .expect(401)
+
+    assert.strictEqual(response.body.error, 'user not found')
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('fails with status 403 if the user is not the creator', async () => {
+    await helper.createUser('other', 'Other User', 'otherpass')
+    const otherToken = await helper.loginAndGetToken(api, 'other', 'otherpass')
+    const blogsAtStart = await helper.blogsInDb()
+
+    const response = await api
+      .delete(`/api/blogs/${blogsAtStart[0].id}`)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .expect(403)
+
+    assert.strictEqual(response.body.error, 'only the creator can delete a blog')
 
     const blogsAtEnd = await helper.blogsInDb()
     assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
@@ -253,7 +310,7 @@ describe('update of a blog', () => {
       .send(changes)
       .expect(200)
 
-    assert.deepStrictEqual(response.body, { ...changes, id: blogToUpdate.id })
+    assert.deepStrictEqual(response.body, { ...changes, id: blogToUpdate.id, user: rootUser.id })
   })
 
   test('fails with status 404 if the blog does not exist', async () => {

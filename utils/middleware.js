@@ -1,4 +1,40 @@
+const jwt = require('jsonwebtoken')
+const config = require('./config')
 const logger = require('./logger')
+const User = require('../models/user')
+
+// Saca el token del encabezado "Authorization: Bearer <token>" y lo deja en request.token
+const tokenExtractor = (request, response, next) => {
+  const authorization = request.get('authorization')
+  if (authorization && authorization.startsWith('Bearer ')) {
+    request.token = authorization.replace('Bearer ', '')
+  } else {
+    request.token = null
+  }
+  next()
+}
+
+// Con el token, busca al usuario y lo deja en request.user.
+// Se aplica solo a las rutas que necesitan un usuario autenticado.
+const userExtractor = async (request, response, next) => {
+  if (!request.token) {
+    return response.status(401).json({ error: 'token missing' })
+  }
+
+  // jwt.verify lanza un error si el token es inválido; lo atiende el errorHandler
+  const decodedToken = jwt.verify(request.token, config.SECRET)
+  if (!decodedToken.id) {
+    return response.status(401).json({ error: 'token invalid' })
+  }
+
+  const user = await User.findById(decodedToken.id)
+  if (!user) {
+    return response.status(401).json({ error: 'user not found' })
+  }
+
+  request.user = user
+  next()
+}
 
 const unknownEndpoint = (request, response) => {
   response.status(404).send({ error: 'unknown endpoint' })
@@ -22,4 +58,4 @@ const errorHandler = (error, request, response, next) => {
   next(error)
 }
 
-module.exports = { unknownEndpoint, errorHandler }
+module.exports = { tokenExtractor, userExtractor, unknownEndpoint, errorHandler }

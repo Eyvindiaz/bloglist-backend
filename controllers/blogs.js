@@ -1,16 +1,6 @@
-const jwt = require('jsonwebtoken')
 const blogsRouter = require('express').Router()
-const config = require('../utils/config')
 const Blog = require('../models/blog')
-const User = require('../models/user')
-
-const getTokenFrom = request => {
-  const authorization = request.get('authorization')
-  if (authorization && authorization.startsWith('Bearer ')) {
-    return authorization.replace('Bearer ', '')
-  }
-  return null
-}
+const { userExtractor } = require('../utils/middleware')
 
 blogsRouter.get('/', async (request, response) => {
   const blogs = await Blog
@@ -20,22 +10,8 @@ blogsRouter.get('/', async (request, response) => {
   response.json(blogs)
 })
 
-blogsRouter.post('/', async (request, response) => {
-  const token = getTokenFrom(request)
-  if (!token) {
-    return response.status(401).json({ error: 'token missing' })
-  }
-
-  // jwt.verify lanza un error si el token es inválido; lo atiende el errorHandler
-  const decodedToken = jwt.verify(token, config.SECRET)
-  if (!decodedToken.id) {
-    return response.status(401).json({ error: 'token invalid' })
-  }
-
-  const user = await User.findById(decodedToken.id)
-  if (!user) {
-    return response.status(401).json({ error: 'user not found' })
-  }
+blogsRouter.post('/', userExtractor, async (request, response) => {
+  const user = request.user
 
   const blog = new Blog({ ...request.body, user: user._id })
 
@@ -46,8 +22,24 @@ blogsRouter.post('/', async (request, response) => {
   response.status(201).json(savedBlog)
 })
 
-blogsRouter.delete('/:id', async (request, response) => {
-  await Blog.findByIdAndDelete(request.params.id)
+blogsRouter.delete('/:id', userExtractor, async (request, response) => {
+  const user = request.user
+  const blog = await Blog.findById(request.params.id)
+
+  // Si el blog ya no existe no hay nada que borrar
+  if (!blog) {
+    return response.status(204).end()
+  }
+
+  // Los ids se comparan como texto: blog.user es un ObjectId
+  if (!blog.user || blog.user.toString() !== user._id.toString()) {
+    return response.status(403).json({ error: 'only the creator can delete a blog' })
+  }
+
+  await blog.deleteOne()
+  user.blogs = user.blogs.filter(id => id.toString() !== blog._id.toString())
+  await user.save()
+
   response.status(204).end()
 })
 
