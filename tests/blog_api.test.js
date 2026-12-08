@@ -125,6 +125,112 @@ describe('addition of a new blog', () => {
   })
 })
 
+describe('deletion of a blog', () => {
+  test('succeeds with status 204 if id is valid', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+    const blogToDelete = blogsAtStart[0]
+
+    await api
+      .delete(`/api/blogs/${blogToDelete.id}`)
+      .expect(204)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length - 1)
+
+    const ids = blogsAtEnd.map(blog => blog.id)
+    assert.ok(!ids.includes(blogToDelete.id))
+  })
+
+  test('returns 204 if the blog does not exist', async () => {
+    const validNonexistingId = await helper.nonExistingId()
+
+    await api
+      .delete(`/api/blogs/${validNonexistingId}`)
+      .expect(204)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('fails with status 400 if id is malformatted', async () => {
+    await api
+      .delete('/api/blogs/abc123')
+      .expect(400)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+})
+
+describe('update of a blog', () => {
+  test('succeeds in updating the likes', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+    const blogToUpdate = blogsAtStart[0]
+
+    const response = await api
+      .put(`/api/blogs/${blogToUpdate.id}`)
+      .send({ ...blogToUpdate, likes: blogToUpdate.likes + 1 })
+      .expect(200)
+      .expect('Content-Type', /application\/json/)
+
+    assert.strictEqual(response.body.likes, blogToUpdate.likes + 1)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    const updatedBlog = blogsAtEnd.find(blog => blog.id === blogToUpdate.id)
+    assert.strictEqual(updatedBlog.likes, blogToUpdate.likes + 1)
+    assert.strictEqual(blogsAtEnd.length, helper.initialBlogs.length)
+  })
+
+  test('succeeds in updating the other fields', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+    const blogToUpdate = blogsAtStart[1]
+
+    const changes = {
+      title: 'A new title',
+      author: 'A new author',
+      url: 'https://example.com/new-url',
+      likes: 99,
+    }
+
+    const response = await api
+      .put(`/api/blogs/${blogToUpdate.id}`)
+      .send(changes)
+      .expect(200)
+
+    assert.deepStrictEqual(response.body, { ...changes, id: blogToUpdate.id })
+  })
+
+  test('fails with status 404 if the blog does not exist', async () => {
+    const validNonexistingId = await helper.nonExistingId()
+
+    await api
+      .put(`/api/blogs/${validNonexistingId}`)
+      .send({ title: 'Whatever', url: 'https://example.com', likes: 1 })
+      .expect(404)
+  })
+
+  test('fails with status 400 if id is malformatted', async () => {
+    await api
+      .put('/api/blogs/abc123')
+      .send({ title: 'Whatever', url: 'https://example.com', likes: 1 })
+      .expect(400)
+  })
+
+  test('fails with status 400 if data is invalid', async () => {
+    const blogsAtStart = await helper.blogsInDb()
+    const blogToUpdate = blogsAtStart[0]
+
+    await api
+      .put(`/api/blogs/${blogToUpdate.id}`)
+      .send({ ...blogToUpdate, title: '' })
+      .expect(400)
+
+    const blogsAtEnd = await helper.blogsInDb()
+    const unchangedBlog = blogsAtEnd.find(blog => blog.id === blogToUpdate.id)
+    assert.strictEqual(unchangedBlog.title, blogToUpdate.title)
+  })
+})
+
 after(async () => {
   await mongoose.connection.close()
 })
